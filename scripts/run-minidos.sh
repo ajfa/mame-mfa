@@ -112,7 +112,7 @@ check() {
 	# looks at what the terminal actually displays, which is what the user
 	# sees - a wrong frame format shows up here and nowhere else.
 	say "checking what the terminal really displays"
-	MFA_SCREENDUMP=22 MFA_AUTO=dir \
+	MFA_SCREENDUMP=30 MFA_AUTO=dir \
 	timeout 600 "$MAME" "$MACHINE" \
 		-rompath ./roms -flop1 "$WORK/mdos.img" -skip_gameinfo \
 		-video none -sound none -nothrottle \

@@ -1,34 +1,70 @@
 -- Automatic start for the MAT85+ / BFZ Mini-DOS machine.
 --
--- MAT85 has no baud rate generator: it measures the terminal speed from the
--- first character it receives, and the routine counts six bit times, which is
--- exactly the low period of a SPACE.  Until that SPACE arrives the monitor
--- prints nothing at all - the screen just sits there with a cursor.  This
--- script sends it, waits for the banner and then walks into the DOS, so
--- nothing has to be typed by hand.  The keyboard is yours from then on.
+-- Two things make a stopwatch the wrong tool here:
 --
---   MFA_AUTO        "space"  only the auto-baud SPACE (stop at KMD >)
---                   "dos"    SPACE and then F <CR> to enter Mini-DOS (default)
---                   "dir"    ... and then a directory listing of drive A
---   MFA_SCREENDUMP  seconds after which to dump the terminal screen as a
---                   coarse map and exit - used to verify this file itself
+--  * MAT85 has no baud rate generator.  It measures the terminal speed from
+--    the first character it receives and the routine counts six bit times,
+--    which is exactly the low period of a SPACE.  Until that SPACE arrives
+--    the monitor prints nothing at all.
+--  * The console is bit-banged over SID/SOD and polled - there is no UART
+--    and no buffer.  A character that arrives while the monitor is busy
+--    printing is simply lost.  If the F of "F<CR>" is dropped and only the
+--    CR survives, the prompt switches from "KMD >" to "KMD+>", and an F
+--    typed there is the monitor's own FIND command, not the DOS.  That is
+--    the failure this script exists to avoid.
+--
+-- So this script watches what the machine prints - by tapping the character
+-- output routine at 089F - and only sends a key once the prompt it is
+-- waiting for has actually appeared.
+--
+--   MFA_AUTO        "space"  only the auto-baud SPACE, stop at KMD >
+--                   "dos"    ... then F, stop at the Mini-DOS menu (default)
+--                   "dir"    ... then a directory listing of drive A
+--   MFA_SCREENDUMP  seconds after which to dump the terminal screen and a
+--                   snapshot, then exit - used to verify this file itself
 
 MFA = {}
 MFA.mode = os.getenv("MFA_AUTO") or "dos"
 MFA.dump = tonumber(os.getenv("MFA_SCREENDUMP") or "0")
+MFA.cpu = manager.machine.devices[":maincpu"]
 
--- Timings are generous on purpose: the machine is a 2 MHz 8085 talking at
--- 2400 baud, and the banner alone takes a couple of seconds to print.
+local KMD = "KMD > "                        -- the MAT85 command prompt
+local DOS = "BITTE BUCHSTABE EINGEBEN: "    -- the Mini-DOS menu prompt
+
+-- Each step waits for a piece of text to be printed, then sends its keys.
+-- Measured, not assumed: an F on its own is echoed and nothing happens - the
+-- monitor reads a command line, so the carriage return is part of the
+-- command.  The same goes for every letter of the Mini-DOS menu.
 local SEQ = {
-	space = { { 1.5, " " } },
-	dos   = { { 1.5, " " }, { 6.0, "F\r" } },
-	dir   = { { 1.5, " " }, { 6.0, "F\r" }, { 10.0, "D\r" }, { 14.0, "A\r" } },
+	space = {},
+	dos   = { { KMD, "F\r" } },
+	dir   = { { KMD, "F\r" }, { DOS, "D\r" }, { DOS, "A\r" } },
 }
 
-MFA.steps = {}
-for _, s in ipairs(SEQ[MFA.mode] or SEQ.dos) do
-	table.insert(MFA.steps, { time = s[1], text = s[2], done = false })
-end
+MFA.steps = SEQ[MFA.mode] or SEQ.dos
+MFA.at = 1
+MFA.seen = ""        -- rolling tail of what the machine has printed
+MFA.printed = false
+
+MFA.tap = MFA.cpu.spaces["program"]:install_read_tap(0x089f, 0x089f, "wchar",
+	function (offset, data, mask)
+		local c = MFA.cpu.state["A"].value & 0x7f
+		MFA.printed = true
+		if c >= 32 then
+			MFA.seen = MFA.seen .. string.char(c)
+		else
+			MFA.seen = ""            -- a control character ends the line
+		end
+		if #MFA.seen > 120 then MFA.seen = string.sub(MFA.seen, -120) end
+
+		local step = MFA.steps[MFA.at]
+		if step and string.sub(MFA.seen, -#step[1]) == step[1] then
+			MFA.at = MFA.at + 1
+			MFA.seen = ""
+			MFA.pending = step[2]    -- send it from the frame callback, not
+		end                          -- from inside the tap
+		return data
+	end)
 
 for _, scr in pairs(manager.machine.screens) do MFA.screen = scr end
 
@@ -66,11 +102,19 @@ MFA.notifier = emu.add_machine_frame_notifier(
 		MFA.frames = MFA.frames + 1
 		local secs = MFA.frames / 60.0
 
-		for _, s in ipairs(MFA.steps) do
-			if not s.done and secs >= s.time then
-				s.done = true
-				emu.keypost(s.text)
-			end
+		-- The auto-baud SPACE, once.  Repeating it is not harmless: a second
+		-- SPACE landing inside the measurement window corrupts the bit time
+		-- constant and the console fills with garbage.  A single retry, only
+		-- after enough silence that the CPU can only be parked in its
+		-- receive loop, is safe.
+		if not MFA.printed and (MFA.frames == 90 or MFA.frames == 480) then
+			emu.keypost(" ")
+		end
+
+		if MFA.pending then
+			local keys = MFA.pending
+			MFA.pending = nil
+			emu.keypost(keys)
 		end
 
 		if MFA.dump > 0 and secs >= MFA.dump then
