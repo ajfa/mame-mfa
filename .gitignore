@@ -1,0 +1,15 @@
+# ROM dumps and disk images are not redistributed here - see the README for
+# where to obtain them
+roms/
+disks/
+work/
+*.bin
+*.img
+*.imd
+*.td0
+*.dd
+*.hex
+
+# a MAME checkout and its build output
+mame/
+bin/
