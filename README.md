@@ -117,6 +117,11 @@ Running, once the images are in place:
 ./mfa mfamdos -rompath ./roms -flop1 mfados.img -fdc:0 525dd
 ```
 
+`scripts/run-cpm.sh` and `scripts/run-minidos.sh` wrap that up: one script per
+system, each with a `--check` mode that boots the machine headless, drives it
+through the Lua capture scripts and greps the console for the expected output.
+They expect `bin/mfa`, `roms/` and `disks/` next to them.
+
 ## Notes for anyone picking this up
 
 **MAME's 8085 divides its clock by two.** `i8085a_cpu_device` expects the
