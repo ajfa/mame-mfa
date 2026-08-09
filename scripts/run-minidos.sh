@@ -4,6 +4,7 @@
 #  MAT85+ monitor with the BFZ Mini-DOS 1.4 disk extension (1985)
 #
 #    ./run-minidos.sh            start in a window
+#    ./run-minidos.sh --manual   start without the automatic key sequence
 #    ./run-minidos.sh --check    headless self test, no window
 #    ./run-minidos.sh --asm      re-assemble Mini-DOS from its 1985 source
 #    ./run-minidos.sh --rebuild  rebuild the emulator from source (slow)
@@ -23,6 +24,7 @@ SECONDS_EMU=40
 
 MAME=./bin/mfa
 WORK=./work
+MANUAL=no
 
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
@@ -99,15 +101,40 @@ check() {
 	[ -s "$WORK/mdos.log" ] || { tail -20 "$WORK/mame.log"; die "no console output captured"; }
 	sed -e 's/\r$//' "$WORK/mdos.log"
 
+	local guest=fail
+	if grep -q 'MINI-DOS V1.4' "$WORK/mdos.log" && grep -q 'TESTFILE' "$WORK/mdos.log" \
+	   && grep -q 'FREIE 4K-BYTE-BLOECKE' "$WORK/mdos.log"; then
+		guest=ok
+	fi
+
+	# The check above taps the character inside the CPU, which proves the
+	# software runs but says nothing about the serial line.  This second pass
+	# looks at what the terminal actually displays, which is what the user
+	# sees - a wrong frame format shows up here and nowhere else.
+	say "checking what the terminal really displays"
+	MFA_SCREENDUMP=22 MFA_AUTO=dir \
+	timeout 600 "$MAME" "$MACHINE" \
+		-rompath ./roms -flop1 "$WORK/mdos.img" -skip_gameinfo \
+		-video none -sound none -nothrottle \
+		-cfg_directory "$WORK/cfg" -nvram_directory "$WORK/nvram" \
+		-snapshot_directory "$WORK/snap" \
+		-autoboot_script ./lua/minidos-auto.lua -autoboot_delay 0 \
+		>"$WORK/mdos-screen.log" 2>&1 || true
+
+	local lit
+	lit=$(awk '/^lit pixels:/{print $3}' "$WORK/mdos-screen.log" | tail -1)
+	lit=${lit:-0}
+	sed -n '/^lit pixels:/,$p' "$WORK/mdos-screen.log" | head -26
+	info "screen shows $lit lit pixels (a blank screen with just a cursor is about 80)"
+
 	hand_back_work
 
 	say "result"
-	if grep -q 'MINI-DOS V1.4' "$WORK/mdos.log" && grep -q 'TESTFILE' "$WORK/mdos.log" \
-	   && grep -q 'FREIE 4K-BYTE-BLOECKE' "$WORK/mdos.log"; then
-		info "PASS - the DOS listed the file that was saved on the disk"
-	else
-		die "FAIL - see $WORK/mdos.log"
-	fi
+	[ "$guest" = ok ] || die "FAIL - the DOS did not answer as expected, see $WORK/mdos.log"
+	[ "$lit" -gt 1000 ] || die "FAIL - the terminal screen is blank ($lit lit pixels).
+    The guest is running but its output is not reaching the terminal - check
+    the serial frame format in the driver."
+	info "PASS - the DOS listed the file on the disk and the terminal displays it"
 }
 
 reassemble() {
@@ -163,21 +190,33 @@ interactive() {
 	prepare_work
 	[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || die "no graphical display - use ./run-minidos.sh --check instead"
 
+	local auto=()
 	say "starting MAT85+ with BFZ Mini-DOS 1.4"
-	info "PRESS SPACE once first - the monitor measures the terminal speed from"
-	info "that character and only then prints its banner"
-	info "then  F <RETURN>  enters the DOS; every menu letter needs <RETURN>"
+	if [ "$MANUAL" = "no" ]; then
+		auto=(-autoboot_script ./lua/minidos-auto.lua -autoboot_delay 0)
+		info "the auto-baud SPACE and the  F  that enters the DOS are sent for you;"
+		info "give it a few seconds, the banner prints at 2400 baud"
+		info "MFA_AUTO=space stops at the monitor, MFA_AUTO=dir also lists drive A"
+		info "pass --manual to type everything yourself"
+	else
+		info "PRESS SPACE once first - the monitor measures the terminal speed from"
+		info "that character and only then prints its banner"
+		info "then  F <RETURN>  enters the DOS"
+	fi
+	info "every menu letter needs <RETURN>:"
 	info "  D <RETURN>  directory    F <RETURN>  format    S <RETURN>  save"
 	info "  A <RETURN>  = drive A    Q <RETURN>  back to the monitor"
 	info "close the window to quit"
+
 	exec "$MAME" "$MACHINE" \
 		-rompath ./roms -flop1 "$DISK" -skip_gameinfo \
-		-window -nomaximize \
+		-window -nomaximize "${auto[@]}" \
 		-cfg_directory "$WORK/cfg" -nvram_directory "$WORK/nvram"
 }
 
 case "${1:-}" in
 	"")        interactive ;;
+	--manual)  MANUAL=yes; interactive ;;
 	--check)   check ;;
 	--asm)     reassemble ;;
 	--rebuild) rebuild; check ;;

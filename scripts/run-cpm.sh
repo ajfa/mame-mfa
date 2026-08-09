@@ -4,6 +4,7 @@
 #  CP/M 2.2 - the open source package by Mike Douglas / Robert Flossmann
 #
 #    ./run-cpm.sh            start CP/M in a window
+#    ./run-cpm.sh --manual   start without the automatic key sequence
 #    ./run-cpm.sh --check    headless self test, no window
 #    ./run-cpm.sh --rebuild  rebuild the emulator from source (slow, needs net)
 #
@@ -20,6 +21,7 @@ SECONDS_EMU=30
 
 MAME=./bin/mfa
 WORK=./work
+MANUAL=no
 
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 info() { printf '    %s\n' "$*"; }
@@ -96,15 +98,39 @@ check() {
 	[ -s "$WORK/cpm.log" ] || { tail -20 "$WORK/mame.log"; die "no console output captured"; }
 	sed -e 's/\r$//' "$WORK/cpm.log"
 
+	local guest=fail
+	if grep -q 'MFA 720K' "$WORK/cpm.log" && grep -q 'PIP *COM' "$WORK/cpm.log" \
+	   && grep -q 'R/W, Space' "$WORK/cpm.log"; then
+		guest=ok
+	fi
+
+	# The check above taps the 8251 data port, which proves the software runs
+	# but says nothing about the serial line.  This second pass looks at what
+	# the terminal actually displays, which is what the user sees.
+	say "checking what the terminal really displays"
+	MFA_SCREENDUMP=14 \
+	timeout 600 "$MAME" "$MACHINE" \
+		-rompath ./roms -flop1 "$WORK/cpm.img" -skip_gameinfo \
+		-video none -sound none -nothrottle \
+		-cfg_directory "$WORK/cfg" -nvram_directory "$WORK/nvram" \
+		-snapshot_directory "$WORK/snap" \
+		-autoboot_script ./lua/cpm-auto.lua -autoboot_delay 0 \
+		>"$WORK/cpm-screen.log" 2>&1 || true
+
+	local lit
+	lit=$(awk '/^lit pixels:/{print $3}' "$WORK/cpm-screen.log" | tail -1)
+	lit=${lit:-0}
+	sed -n '/^lit pixels:/,$p' "$WORK/cpm-screen.log" | head -26
+	info "screen shows $lit lit pixels (a blank screen with just a cursor is about 80)"
+
 	hand_back_work
 
 	say "result"
-	if grep -q 'MFA 720K' "$WORK/cpm.log" && grep -q 'PIP *COM' "$WORK/cpm.log" \
-	   && grep -q 'R/W, Space' "$WORK/cpm.log"; then
-		info "PASS - the monitor booted the disk, the CCP answered DIR and STAT"
-	else
-		die "FAIL - see $WORK/cpm.log"
-	fi
+	[ "$guest" = ok ] || die "FAIL - CP/M did not answer as expected, see $WORK/cpm.log"
+	[ "$lit" -gt 1000 ] || die "FAIL - the terminal screen is blank ($lit lit pixels).
+    The guest is running but its output is not reaching the terminal - check
+    the serial frame format in the driver."
+	info "PASS - CP/M answered DIR and STAT and the terminal displays it"
 }
 
 rebuild() {
@@ -147,18 +173,27 @@ interactive() {
 	prepare_work
 	[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || die "no graphical display - use ./run-cpm.sh --check instead"
 
+	local auto=()
 	say "starting CP/M 2.2"
-	info "at the  *  prompt of the monitor type  B  to boot the disk"
+	if [ "$MANUAL" = "no" ]; then
+		auto=(-autoboot_script ./lua/cpm-auto.lua -autoboot_delay 0)
+		info "the boot command is sent for you - the session opens at the A> prompt"
+		info "pass --manual if you would rather drive the monitor yourself"
+	else
+		info "at the  *  prompt of the monitor type  B  to boot the disk"
+	fi
 	info "then try  DIR  and  STAT  at the  A>  prompt"
 	info "close the window to quit"
+
 	exec "$MAME" "$MACHINE" \
 		-rompath ./roms -flop1 "$DISK" -skip_gameinfo \
-		-window -nomaximize \
+		-window -nomaximize "${auto[@]}" \
 		-cfg_directory "$WORK/cfg" -nvram_directory "$WORK/nvram"
 }
 
 case "${1:-}" in
 	"")        interactive ;;
+	--manual)  MANUAL=yes; interactive ;;
 	--check)   check ;;
 	--rebuild) rebuild; check ;;
 	-h|--help) sed -n '3,11p' "$0" | sed 's/^#//' ;;

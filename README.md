@@ -71,7 +71,7 @@ released from both the DRQ and the INTRQ callbacks.
   package and BASIC each test for a `JMP` at 4000h/4003h/4006h to find the
   extension.
 * 32K RAM card at 8000-FFFF
-* console bit-banged over the 8085 SID/SOD pins
+* console bit-banged over the 8085 SID/SOD pins, 7N2
 * 320K disks: 40 tracks, 8 sectors of 512 bytes, 2 sides
 
 ## Building
@@ -136,10 +136,21 @@ mistake, but it is flagged `MACHINE_NOT_WORKING` so nothing depends on it.)
 the terminal speed from the first character it receives, and the routine
 counts six bit times, which is exactly the low period of a `SPACE`: the start
 bit plus five zero data bits, LSB first. Any other character produces a wrong
-constant and everything typed afterwards arrives corrupted. The banner only
-appears after that SPACE. Inside Mini-DOS every menu letter has to be
-terminated with `<CR>` — `GETCHR` reads the letter, echoes it and then loops
-until it sees a carriage return.
+constant and everything typed afterwards arrives corrupted. Until that SPACE
+arrives the monitor prints *nothing at all* — the screen just sits there with
+a cursor. `scripts/minidos-auto.lua` sends it (and the `F` that enters the
+DOS) so nothing has to be typed by hand. Inside Mini-DOS every menu letter has
+to be terminated with `<CR>` — `GETCHR` reads the letter, echoes it and then
+loops until it sees a carriage return.
+
+**The MAT85 console frame is 7 data bits, not 8.** Decoded off the SOD pin:
+start bit, seven data bits LSB first, then stop bits, 422 µs per bit at the
+2400 baud the terminal uses. Configure the terminal for 8 data bits and every
+character arrives with bit 7 set — `0x8D` instead of `0x0D` — which the
+terminal does not draw: a black screen with a cursor, even though the guest is
+running perfectly. That failure is invisible to a Lua tap that reads the
+character out of the CPU, which is why the `--check` modes also assert on how
+many pixels are lit on the terminal's own screen.
 
 **The only available MAT85+ dump needs repairing.** The 16K `MFA.ROM` inside
 `MFA-Simulator.lha` (Robert Niederhausen's Amiga simulator, 1996, on Aminet)
