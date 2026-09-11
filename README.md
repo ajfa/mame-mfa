@@ -189,6 +189,18 @@ globals: if they are garbage collected MAME unsubscribes them without a word.
   Robert Niederhausen, 1996
 * MAME: MAMEdev
 
+## Where to look
+
+Two practical notes on the software for this machine, both of which cost time to
+find out.
+
+The MAT85 monitor ROM has a genuine dump in circulation, split across eight
+files (`mat85_1_1of8.bin` and friends); the driver's ROM definitions name them.
+
+**Mini-DOS 1.4 has no public binary at all.** It exists as assembler source, and
+the way to a working system is to assemble it. That is why the build here runs an
+assembler rather than loading an image.
+
 ## Licence
 
 The driver and the tools in this repository are BSD-3-Clause, the same licence
