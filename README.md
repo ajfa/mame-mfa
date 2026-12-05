@@ -205,3 +205,7 @@ assembler rather than loading an image.
 
 The driver and the tools in this repository are BSD-3-Clause, the same licence
 MAME uses. See [LICENSE](LICENSE).
+
+## AI assistance
+
+Written with the help of Claude (Anthropic).
